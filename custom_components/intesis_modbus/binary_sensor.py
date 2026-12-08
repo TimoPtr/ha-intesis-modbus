@@ -1,8 +1,11 @@
 # Copyright (c) 2026 Timothy (TimoPtr)
-"""Binary sensors for the status flags an Intesis gateway reports."""
+"""Binary sensors for the status flags of the air conditioner behind a gateway."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Final, override
+from typing import Final, override
+
+from intesis_gw_modbus import IntesisSingleUnitGateway
 
 from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
@@ -10,145 +13,69 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntityDescription,
 )
 from homeassistant.const import EntityCategory
-from intesis_gw_modbus import (
-    IndoorUnitView,
-    IntesisMultiUnitGateway,
-    IntesisSingleUnitGateway,
-)
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .entity import (
-    MULTI_UNIT_ONLY,
-    IntesisEntity,
-    IntesisEntityDescription,
-    async_add_indoor_unit_entities,
-)
+from .coordinator import IntesisConfigEntry, IntesisUnitCoordinator
+from .entity import IntesisEntity
 
-if TYPE_CHECKING:
-    from collections.abc import Callable
-
-    from homeassistant.core import HomeAssistant
-    from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-
-    from .coordinator import IntesisConfigEntry, IntesisCoordinator
-
-PARALLEL_UPDATES = 1
+PARALLEL_UPDATES = 0
 
 
 @dataclass(frozen=True, kw_only=True)
-class IntesisBinarySensorDescription[TargetT](
-    BinarySensorEntityDescription, IntesisEntityDescription
-):
-    """Describe a flag read off the gateway, or off one of its indoor units."""
+class IntesisBinarySensorEntityDescription(BinarySensorEntityDescription):
+    """A status flag, and where to read it off the gateway."""
 
-    value_fn: Callable[[TargetT], bool | None]
+    report_name: str
+    value_fn: Callable[[IntesisSingleUnitGateway], bool | None]
 
 
-BINARY_SENSORS: Final[
-    tuple[IntesisBinarySensorDescription[IntesisSingleUnitGateway], ...]
-] = (
-    IntesisBinarySensorDescription(
+BINARY_SENSORS: Final[tuple[IntesisBinarySensorEntityDescription, ...]] = (
+    IntesisBinarySensorEntityDescription(
         key="alarm",
         translation_key="alarm",
         report_name="control",
         device_class=BinarySensorDeviceClass.PROBLEM,
         entity_category=EntityCategory.DIAGNOSTIC,
-        value_fn=lambda d: d.alarm,
+        value_fn=lambda device: device.alarm,
     ),
-    IntesisBinarySensorDescription(
+    IntesisBinarySensorEntityDescription(
         key="window_open",
         report_name="window",
         device_class=BinarySensorDeviceClass.WINDOW,
-        value_fn=lambda d: d.window_open,
-    ),
-)
-
-INDOOR_UNIT_BINARY_SENSORS: Final[
-    tuple[IntesisBinarySensorDescription[IndoorUnitView], ...]
-] = (
-    IntesisBinarySensorDescription(
-        key="filter_sign",
-        translation_key="filter_sign",
-        report_name="units",
-        families=MULTI_UNIT_ONLY,
-        device_class=BinarySensorDeviceClass.PROBLEM,
-        entity_category=EntityCategory.DIAGNOSTIC,
-        value_fn=lambda u: u.filter_sign,
-    ),
-    IntesisBinarySensorDescription(
-        key="compressor",
-        translation_key="compressor",
-        report_name="units",
-        families=MULTI_UNIT_ONLY,
-        device_class=BinarySensorDeviceClass.RUNNING,
-        entity_category=EntityCategory.DIAGNOSTIC,
-        entity_registry_enabled_default=False,
-        value_fn=lambda u: u.compressor_on,
-    ),
-)
-
-GATEWAY_BINARY_SENSORS: Final[
-    tuple[IntesisBinarySensorDescription[IntesisMultiUnitGateway], ...]
-] = (
-    IntesisBinarySensorDescription(
-        key="hw_communication",
-        translation_key="hw_communication",
-        report_name="status",
-        families=MULTI_UNIT_ONLY,
-        device_class=BinarySensorDeviceClass.CONNECTIVITY,
-        entity_category=EntityCategory.DIAGNOSTIC,
-        value_fn=lambda d: d.hw_comm_ok,
+        value_fn=lambda device: device.window_open,
     ),
 )
 
 
 async def async_setup_entry(
-    hass: HomeAssistant,  # noqa: ARG001
+    hass: HomeAssistant,
     entry: IntesisConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up the binary sensors the gateway family offers."""
-    runtime_data = entry.runtime_data
-    coordinator = runtime_data.coordinator
-    device = runtime_data.device
-    if isinstance(device, IntesisSingleUnitGateway):
-        async_add_entities(
-            IntesisBinarySensor(coordinator, device, description)
-            for description in BINARY_SENSORS
-        )
-        return
+    """Set up the binary sensors of the air conditioner behind the gateway."""
     async_add_entities(
-        IntesisBinarySensor(coordinator, device, description)
-        for description in GATEWAY_BINARY_SENSORS
-    )
-    async_add_indoor_unit_entities(
-        entry,
-        device,
-        async_add_entities,
-        lambda unit: [
-            IntesisBinarySensor(coordinator, unit, description, indoor_unit=unit)
-            for description in INDOOR_UNIT_BINARY_SENSORS
-        ],
+        IntesisBinarySensor(entry.runtime_data.unit, description)
+        for description in BINARY_SENSORS
     )
 
 
-class IntesisBinarySensor[TargetT](IntesisEntity, BinarySensorEntity):
-    """A flag read off the gateway or one of its indoor units."""
+class IntesisBinarySensor(IntesisEntity, BinarySensorEntity):
+    """A status flag of the air conditioner behind an Intesis gateway."""
 
-    entity_description: IntesisBinarySensorDescription[TargetT]
+    entity_description: IntesisBinarySensorEntityDescription
 
     def __init__(
         self,
-        coordinator: IntesisCoordinator,
-        target: TargetT,
-        description: IntesisBinarySensorDescription[TargetT],
-        *,
-        indoor_unit: IndoorUnitView | None = None,
+        coordinator: IntesisUnitCoordinator,
+        description: IntesisBinarySensorEntityDescription,
     ) -> None:
-        """Bind to the object the description reads."""
-        super().__init__(coordinator, description, indoor_unit=indoor_unit)
-        self._target: TargetT = target
+        """Bind to the flag the description reads."""
+        super().__init__(coordinator, description.key, description.report_name)
+        self.entity_description = description
 
     @property
     @override
     def is_on(self) -> bool | None:
-        return self.entity_description.value_fn(self._target)
+        """The flag as the gateway reported it in the most recent poll."""
+        return self.entity_description.value_fn(self.coordinator.device)

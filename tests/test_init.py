@@ -1,34 +1,26 @@
 # Copyright (c) 2026 Timothy (TimoPtr)
 """Tests for the Intesis Modbus integration setup."""
 
-from datetime import timedelta
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 
-from freezegun.api import FrozenDateTimeFactory
-from homeassistant.config_entries import ConfigEntryState
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers import issue_registry as ir
-from homeassistant.loader import async_get_integration
-from modbus_connection import ModbusTimeoutError
+from modbus_connection import ModbusSerialParams, ModbusTcpParams, ModbusTimeoutError
 from modbus_connection.mock import MockModbusConnection
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.intesis_modbus.const import (
-    CONF_HAS_VANE,
-    DOMAIN,
-    MANUFACTURER,
-    SCAN_INTERVAL,
+from custom_components.intesis_modbus.const import DOMAIN
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import CONF_TYPE, STATE_UNAVAILABLE
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
+
+from . import (
+    INITIALISING_REGISTERS,
+    MOCK_ENTRY_DATA,
+    MOCK_ENTRY_OPTIONS,
+    MOCK_TCP_ENTRY_DATA,
 )
-
-from . import MOCK_MULTI_ENTRY_DATA, MOCK_SERIAL_ENTRY_DATA
-
-
-async def test_manifest_loads(hass: HomeAssistant) -> None:
-    """The integration manifest declares what the quality scale needs."""
-    integration = await async_get_integration(hass, DOMAIN)
-    assert integration.quality_scale == "custom"
-    assert "modbus" in integration.dependencies
 
 
 async def test_setup_and_unload(
@@ -38,20 +30,56 @@ async def test_setup_and_unload(
 ) -> None:
     """The entry loads, registers the gateway and its unit, and unloads cleanly."""
     assert init_integration.state is ConfigEntryState.LOADED
-    gateway, unit = dr.async_entries_for_config_entry(
-        device_registry, init_integration.entry_id
+    entry_id = init_integration.entry_id
+    gateway = device_registry.async_get_device_by_identifier(
+        (DOMAIN, entry_id), entry_id
     )
-    assert (DOMAIN, init_integration.entry_id) in gateway.identifiers
-    assert gateway.manufacturer == MANUFACTURER
+    assert gateway is not None
+    assert gateway.manufacturer == "Intesis (HMS Networks)"
     assert gateway.model == "INMBSMHI001R000"
+    assert gateway.name == "INMBSMHI001R000"
     assert gateway.sw_version == "20"
-    assert (DOMAIN, f"{init_integration.entry_id}_unit") in unit.identifiers
+    unit = device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"{entry_id}_unit"), entry_id
+    )
+    assert unit is not None
     assert unit.manufacturer == "Mitsubishi Heavy Industries"
     assert unit.name == "INMBSMHI001R000 air conditioner"
     assert unit.via_device_id == gateway.id
-    await hass.config_entries.async_unload(init_integration.entry_id)
+    assert dr.async_entries_for_config_entry(device_registry, entry_id) == [
+        gateway,
+        unit,
+    ]
+    await hass.config_entries.async_unload(entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert init_integration.state is ConfigEntryState.NOT_LOADED
+
+
+@pytest.mark.parametrize(
+    "registers",
+    [
+        pytest.param({11: 65535}, id="unreachable"),
+        pytest.param(INITIALISING_REGISTERS, id="gateway_initialising"),
+    ],
+)
+async def test_setup_with_unreachable_unit(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """A gateway that cannot reach its unit still loads, the unit unavailable."""
+    assert init_integration.state is ConfigEntryState.LOADED
+    assert (
+        len(
+            dr.async_entries_for_config_entry(
+                device_registry, init_integration.entry_id
+            )
+        )
+        == 2
+    )
+    state = hass.states.get("climate.inmbsmhi001r000_air_conditioner")
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
 
 
 async def test_setup_retries_when_silent(
@@ -80,82 +108,56 @@ async def test_wrong_model_is_setup_error(
     assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
 
 
-async def _poll(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> None:
-    freezer.tick(timedelta(seconds=SCAN_INTERVAL))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
-
-
-async def test_temperature_format_follows_the_dip_switches(
+async def test_connection_in_use_with_other_settings_is_setup_error(
     hass: HomeAssistant,
-    freezer: FrozenDateTimeFactory,
-    init_integration: MockConfigEntry,
-    mock_connection: MockModbusConnection,
-    issue_registry: ir.IssueRegistry,
-) -> None:
-    """A gateway switched to whole degrees is read in whole degrees, unprompted."""
-    unit = mock_connection.for_unit(1)
-    for address, value in {4: 22, 5: 20, 23: 22, 24: 30, 25: 16}.items():
-        unit.holding[address] = value
-    await _poll(hass, freezer)
-    state = hass.states.get("climate.inmbsmhi001r000_air_conditioner")
-    assert state is not None
-    assert state.attributes["temperature"] == 22
-    assert state.attributes["current_temperature"] == 20
-    assert state.attributes["target_temp_step"] == 1
-    assert not issue_registry.issues
-
-
-async def test_entry_from_an_older_version_is_migrated(
-    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
     mock_get_unit: MagicMock,
 ) -> None:
-    """The vane moves to the options and the link settings stop being an id."""
+    """A connection another entry holds with other link settings is a setup error."""
+    placeholders = {
+        "endpoint": "/dev/ttyUSB0",
+        "existing_params": "19200 8E1",
+        "params": "9600 8N2",
+    }
+    mock_get_unit.side_effect = HomeAssistantError(
+        translation_domain="modbus",
+        translation_key="device_in_use",
+        translation_placeholders=placeholders,
+    )
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert mock_config_entry.error_reason_translation_key == "device_in_use"
+    assert mock_config_entry.error_reason_translation_placeholders == placeholders
+    assert mock_config_entry.reason is not None
+    assert "/dev/ttyUSB0" in mock_config_entry.reason
+
+
+async def test_entry_from_before_the_connection_type_is_migrated(
+    hass: HomeAssistant, mock_get_unit: MagicMock
+) -> None:
+    """An entry made before network links existed is marked as a serial one."""
+    data = {k: v for k, v in MOCK_ENTRY_DATA.items() if k != CONF_TYPE}
     entry = MockConfigEntry(
-        domain=DOMAIN,
-        unique_id="/dev/ttyUSB0:1",
-        data={**MOCK_SERIAL_ENTRY_DATA, CONF_HAS_VANE: False},
-        title="INMBSMHI001R000",
+        domain=DOMAIN, data=data, options=MOCK_ENTRY_OPTIONS, minor_version=1
     )
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert entry.state is ConfigEntryState.LOADED
     assert entry.minor_version == 2
-    assert entry.unique_id is None
-    assert entry.data == MOCK_SERIAL_ENTRY_DATA
-    assert entry.options == {CONF_HAS_VANE: False}
-    state = hass.states.get("climate.inmbsmhi001r000_air_conditioner")
-    assert state is not None
-    assert "swing_modes" not in state.attributes
-
-
-async def test_multi_unit_entry_from_an_older_version_is_migrated(
-    hass: HomeAssistant,
-    mock_setup_entry: AsyncMock,
-) -> None:
-    """An entry that never had a vane setting gets no option."""
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        unique_id="192.168.1.50:502:1",
-        data=MOCK_MULTI_ENTRY_DATA,
-        title="INMBSMHI048O000",
+    assert entry.data == MOCK_ENTRY_DATA
+    assert mock_get_unit.call_args.args[2] == ModbusSerialParams(
+        device="/dev/ttyUSB0", baudrate=9600, bytesize=8, parity="N", stopbits=2
     )
-    entry.add_to_hass(hass)
-    await hass.config_entries.async_setup(entry.entry_id)
-    assert entry.minor_version == 2
-    assert entry.unique_id is None
-    assert entry.data == MOCK_MULTI_ENTRY_DATA
-    assert entry.options == {}
 
 
-async def test_entry_from_a_newer_version_is_not_set_up(
-    hass: HomeAssistant,
-    mock_setup_entry: AsyncMock,
+@pytest.mark.parametrize("entry_data", [MOCK_TCP_ENTRY_DATA])
+async def test_setup_through_a_tcp_bridge(
+    init_integration: MockConfigEntry, mock_get_unit: MagicMock
 ) -> None:
-    """Home Assistant does not set up an entry a newer version rewrote."""
-    entry = MockConfigEntry(domain=DOMAIN, version=2, data=MOCK_SERIAL_ENTRY_DATA)
-    entry.add_to_hass(hass)
-    await hass.config_entries.async_setup(entry.entry_id)
-    assert entry.state is ConfigEntryState.MIGRATION_ERROR
-    assert mock_setup_entry.call_count == 0
+    """An entry for a gateway behind a bridge connects to its host and port."""
+    assert init_integration.state is ConfigEntryState.LOADED
+    assert mock_get_unit.call_args.args[2] == ModbusTcpParams(
+        host="192.168.1.50", port=502
+    )

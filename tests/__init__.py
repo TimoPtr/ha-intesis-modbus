@@ -1,43 +1,34 @@
 # Copyright (c) 2026 Timothy (TimoPtr)
 """Tests for the Intesis Modbus integration."""
 
-from collections.abc import Iterable
-
-from homeassistant.const import CONF_DEVICE, CONF_HOST, CONF_PORT, CONF_TYPE
 from modbus_connection.mock import MockModbusUnit
 
 from custom_components.intesis_modbus.const import (
     CONF_BAUDRATE,
-    CONF_FRAMING,
     CONF_HAS_VANE,
     CONF_MODEL,
     CONF_TEMPERATURE_FORMAT,
     CONF_UNIT_ID,
-    FRAMING_TCP,
-    TYPE_SERIAL,
-    TYPE_TCP,
 )
+from homeassistant.const import CONF_DEVICE, CONF_HOST, CONF_PORT, CONF_TYPE
 
 INIT_VALUE = 0x8000
 
-MOCK_SERIAL_INPUT = {CONF_DEVICE: "/dev/ttyUSB0", CONF_BAUDRATE: 9600, CONF_UNIT_ID: 1}
-MOCK_SERIAL_ENTRY_DATA = {
-    CONF_TYPE: TYPE_SERIAL,
-    **MOCK_SERIAL_INPUT,
+MOCK_USER_INPUT = {CONF_DEVICE: "/dev/ttyUSB0", CONF_BAUDRATE: 9600, CONF_UNIT_ID: 1}
+MOCK_ENTRY_DATA = {
+    CONF_TYPE: "serial",
+    **MOCK_USER_INPUT,
     CONF_MODEL: "INMBSMHI001R000",
     CONF_TEMPERATURE_FORMAT: "decicelsius",
 }
-MOCK_SERIAL_ENTRY_OPTIONS = {CONF_HAS_VANE: True}
-MOCK_TCP_INPUT = {
-    CONF_HOST: "192.168.1.50",
-    CONF_PORT: 502,
-    CONF_UNIT_ID: 1,
-    CONF_FRAMING: FRAMING_TCP,
-}
-MOCK_MULTI_ENTRY_DATA = {
-    CONF_TYPE: TYPE_TCP,
+MOCK_ENTRY_OPTIONS = {CONF_HAS_VANE: True}
+
+MOCK_TCP_INPUT = {CONF_HOST: "192.168.1.50", CONF_PORT: 502, CONF_UNIT_ID: 1}
+MOCK_TCP_ENTRY_DATA = {
+    CONF_TYPE: "tcp",
     **MOCK_TCP_INPUT,
-    CONF_MODEL: "INMBSMHI048O000",
+    CONF_MODEL: "INMBSMHI001R000",
+    CONF_TEMPERATURE_FORMAT: "decicelsius",
 }
 
 # A healthy MHI single-unit gateway, DIP switches on x10 °C.
@@ -76,7 +67,25 @@ SINGLE_UNIT_REGISTERS: dict[int, int] = {
     98: 0,  # slave
 }
 
-_IDENTITY = {48, 49, 50}
+# The same gateway during the two minutes after it powers up, as read off an
+# INMBSMHI001R000: only the temperatures hold the initialisation value.
+INITIALISING_REGISTERS: dict[int, int] = SINGLE_UNIT_REGISTERS | {
+    0: 0,  # reads off
+    1: 0,  # reads auto
+    2: 0,  # reads auto
+    3: 0,
+    4: INIT_VALUE,
+    5: INIT_VALUE,
+    10: 1,  # reads as an alarm
+    11: 65532,  # initialising
+    22: INIT_VALUE,
+    23: INIT_VALUE,
+    25: 180,  # the limit of the mode it reads
+    46: 0,
+    60: INIT_VALUE,
+    65: INIT_VALUE,
+    66: INIT_VALUE,
+}
 
 
 def seed_single_unit(unit: MockModbusUnit) -> None:
@@ -87,42 +96,5 @@ def seed_single_unit(unit: MockModbusUnit) -> None:
 
 def seed_initialising_single_unit(unit: MockModbusUnit) -> None:
     """Seed a single-unit gateway that is still initialising."""
-    for address, value in SINGLE_UNIT_REGISTERS.items():
-        unit.holding[address] = value if address in _IDENTITY else INIT_VALUE
-    unit.holding[11] = 65532
-
-
-UNIT_STRIDE = 20
-
-# One healthy indoor unit of a multi-unit gateway, by block offset.
-INDOOR_UNIT_BLOCK: dict[int, int] = {
-    0: 0,  # communication OK
-    1: 1,  # on
-    2: 1,  # heat
-    3: 22,  # setpoint 22 °C
-    4: 1,  # medium
-    5: 1,  # remote controller unlocked
-    6: 0,  # swing
-    7: 21,  # room 21 °C
-    8: 0,  # filter sign off
-    9: 0,  # no error
-    10: 1,  # compressor on
-    11: 0,
-    12: 0,
-    13: 1,  # thermo on
-}
-
-
-def seed_multi_unit(unit: MockModbusUnit, present: Iterable[int]) -> None:
-    """Seed a multi-unit gateway with the given indoor units present."""
-    present = set(present)
-    for number in range(128):
-        base = number * UNIT_STRIDE
-        for offset in range(14):
-            unit.holding[base + offset] = 0
-        if number in present:
-            for offset, value in INDOOR_UNIT_BLOCK.items():
-                unit.holding[base + offset] = value
-        else:
-            unit.holding[base] = 1  # communication error
-    unit.holding[2994] = 0
+    for address, value in INITIALISING_REGISTERS.items():
+        unit.holding[address] = value

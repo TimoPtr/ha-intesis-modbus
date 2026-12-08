@@ -1,19 +1,11 @@
 {
   "entity": {
-    "binary_sensor": {
-      "compressor": {
-        "default": "mdi:engine"
-      },
-      "filter_sign": {
-        "default": "mdi:air-filter"
-      }
-    },
     "button": {
+      "clear_external_temperature": {
+        "default": "mdi:thermometer-off"
+      },
       "reset_error": {
         "default": "mdi:restart-alert"
-      },
-      "reset_filter": {
-        "default": "mdi:air-filter"
       }
     },
     "number": {
@@ -34,34 +26,37 @@
           "none": "mdi:check-circle"
         }
       },
-      "fan_speed_count": {
-        "default": "mdi:fan"
+      "error_code": {
+        "default": "mdi:alert-circle-outline"
       },
       "real_setpoint": {
         "default": "mdi:thermostat"
-      },
-      "setpoint_max": {
-        "default": "mdi:thermometer-chevron-up"
-      },
-      "setpoint_min": {
-        "default": "mdi:thermometer-chevron-down"
       }
     },
     "switch": {
-      "block_periodic_sendings": {
-        "default": "mdi:repeat-off"
-      },
       "gateway_disabled": {
-        "default": "mdi:power-plug-off"
+        "default": "mdi:power-plug",
+        "state": {
+          "on": "mdi:power-plug-off"
+        }
       },
       "master": {
-        "default": "mdi:crown"
+        "default": "mdi:crown-outline",
+        "state": {
+          "on": "mdi:crown"
+        }
       },
       "remote_controller_lock": {
-        "default": "mdi:remote-off"
+        "default": "mdi:remote",
+        "state": {
+          "on": "mdi:remote-off"
+        }
       },
       "window_contact": {
-        "default": "mdi:window-open-variant"
+        "default": "mdi:window-closed-variant",
+        "state": {
+          "on": "mdi:window-open-variant"
+        }
       }
     }
   }

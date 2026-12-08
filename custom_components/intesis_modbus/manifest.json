@@ -15,7 +15,7 @@
     "modbus",
     "usb"
   ],
-  "documentation": "https://github.com/TimoPtr/ha-intesis-modbus",
+  "documentation": "https://www.home-assistant.io/integrations/intesis_modbus",
   "integration_type": "device",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/TimoPtr/ha-intesis-modbus/issues",
@@ -23,9 +23,9 @@
     "intesis_gw_modbus",
     "modbus_connection"
   ],
-  "quality_scale": "platinum",
+  "quality_scale": "bronze",
   "requirements": [
-    "intesis-gw-modbus==0.3.0"
+    "intesis-gw-modbus==0.3.2"
   ],
-  "version": "0.1.0"
+  "version": "0.2.0"
 }

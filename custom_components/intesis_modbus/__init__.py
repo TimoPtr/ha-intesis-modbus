@@ -1,29 +1,30 @@
 # Copyright (c) 2026 Timothy (TimoPtr)
 """The Intesis Modbus integration."""
 
-from typing import TYPE_CHECKING
+from intesis_gw_modbus import MODELS, IntesisSingleUnitGateway, TemperatureFormat
 
 from homeassistant.components.modbus import async_get_unit
-from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import Platform
+from homeassistant.const import CONF_TYPE, Platform
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryError, HomeAssistantError
 from homeassistant.helpers import device_registry as dr
-from intesis_gw_modbus import (
-    MODELS,
-    IntesisMultiUnitGateway,
-    IntesisSingleUnitGateway,
-)
 
-from .const import CONF_HAS_VANE, CONF_MODEL, CONF_UNIT_ID, DOMAIN
+from .const import (
+    CONF_MODEL,
+    CONF_TEMPERATURE_FORMAT,
+    CONF_UNIT_ID,
+    DOMAIN,
+    TYPE_SERIAL,
+)
 from .coordinator import (
     IntesisConfigEntry,
     IntesisCoordinator,
-    IntesisRuntimeData,
+    IntesisData,
     IntesisUnitCoordinator,
 )
-from .helpers import create_device, create_modbus_params
+from .helpers import create_modbus_params
 
-if TYPE_CHECKING:
-    from homeassistant.core import HomeAssistant
+GATEWAY_MANUFACTURER = "Intesis (HMS Networks)"
 
 PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
@@ -37,70 +38,50 @@ PLATFORMS: list[Platform] = [
 
 async def async_setup_entry(hass: HomeAssistant, entry: IntesisConfigEntry) -> None:
     """Set up Intesis Modbus from a config entry."""
-    unit = async_get_unit(
-        hass, entry, create_modbus_params(entry.data), entry.data[CONF_UNIT_ID]
-    )
-    device = create_device(unit, entry.data)
-    coordinator = IntesisCoordinator(hass, entry, device)
-    await coordinator.async_config_entry_first_refresh()
-    # Up front: an indoor unit's device must name a gateway that has an id.
-    gateway = dr.async_get(hass).async_get_or_create_from_info(
-        config_entry_id=entry.entry_id, device_info=coordinator.gateway_device_info
-    )
-    coordinator.gateway_device_id = gateway.id
-    if isinstance(device, IntesisSingleUnitGateway):
-        # An air conditioner the gateway cannot reach does not stop the setup
-        air_conditioner = IntesisUnitCoordinator(hass, entry, coordinator, device)
-        await air_conditioner.async_refresh()
-        entry.async_on_unload(
-            coordinator.async_add_listener(air_conditioner.async_follow_gateway)
+    try:
+        unit = async_get_unit(
+            hass, entry, create_modbus_params(entry.data), entry.data[CONF_UNIT_ID]
         )
-        coordinator.unit = air_conditioner
-    entry.runtime_data = IntesisRuntimeData(
-        coordinator, device, MODELS[entry.data[CONF_MODEL]].family
+    except HomeAssistantError as err:
+        raise ConfigEntryError(
+            translation_domain=err.translation_domain,
+            translation_key=err.translation_key,
+            translation_placeholders=err.translation_placeholders,
+        ) from err
+    device = IntesisSingleUnitGateway(
+        unit,
+        brand=MODELS[entry.data[CONF_MODEL]].brand,
+        temperature_format=TemperatureFormat(entry.data[CONF_TEMPERATURE_FORMAT]),
     )
+    gateway = IntesisCoordinator(hass, entry, device)
+    await gateway.async_config_entry_first_refresh()
+    dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, entry.entry_id)},
+        manufacturer=GATEWAY_MANUFACTURER,
+        model=entry.data[CONF_MODEL],
+        name=entry.title,
+        sw_version=device.software_version,
+    )
+    # An air conditioner the gateway cannot reach does not stop the setup
+    air_conditioner = IntesisUnitCoordinator(hass, entry, gateway)
+    await air_conditioner.async_refresh()
+    entry.async_on_unload(
+        gateway.async_add_listener(air_conditioner.async_follow_gateway)
+    )
+    entry.runtime_data = IntesisData(gateway=gateway, unit=air_conditioner)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
 
-async def async_migrate_entry(hass: HomeAssistant, entry: IntesisConfigEntry) -> bool:
-    """Bring an entry made by an older version up to date."""
-    if entry.minor_version < 2:  # noqa: PLR2004
-        # 1.2: the vane is an option, and the link settings are no unique id
-        data = dict(entry.data)
-        options = dict(entry.options)
-        if CONF_HAS_VANE in data:
-            options[CONF_HAS_VANE] = data.pop(CONF_HAS_VANE)
+async def async_migrate_entry(hass: HomeAssistant, entry: IntesisConfigEntry) -> None:
+    """Migrate an old config entry."""
+    if entry.version == 1 and entry.minor_version == 1:
+        # 1.2 adds the connection type; until then every link was a serial one
         hass.config_entries.async_update_entry(
-            entry, data=data, options=options, unique_id=None, minor_version=2
+            entry, data={CONF_TYPE: TYPE_SERIAL, **entry.data}, minor_version=2
         )
-    return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: IntesisConfigEntry) -> None:
     """Unload a config entry."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
-
-
-async def async_remove_config_entry_device(
-    hass: HomeAssistant,  # noqa: ARG001
-    entry: IntesisConfigEntry,
-    device_entry: dr.AnyDeviceEntry,
-) -> bool:
-    """Allow removing an indoor unit a multi-unit gateway no longer talks to."""
-    present: set[int] = set()
-    if entry.state is ConfigEntryState.LOADED and isinstance(
-        entry.runtime_data.device, IntesisMultiUnitGateway
-    ):
-        present = set(entry.runtime_data.device.indoor_units)
-    prefix = f"{entry.entry_id}_unit_"
-    for domain, identifier in device_entry.identifiers:
-        if domain != DOMAIN:
-            continue
-        if identifier in {entry.entry_id, f"{entry.entry_id}_unit"}:
-            return False
-        if (
-            identifier.startswith(prefix)
-            and int(identifier.removeprefix(prefix)) in present
-        ):
-            return False
-    return True

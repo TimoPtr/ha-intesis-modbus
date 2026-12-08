@@ -1,8 +1,11 @@
 # Copyright (c) 2026 Timothy (TimoPtr)
-"""Buttons for the one-shot commands an Intesis gateway accepts."""
+"""Buttons for the commands of an Intesis gateway and its air conditioner."""
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Final, override
+from typing import Final, override
+
+from intesis_gw_modbus import IntesisSingleUnitGateway
 
 from homeassistant.components.button import (
     ButtonDeviceClass,
@@ -10,120 +13,85 @@ from homeassistant.components.button import (
     ButtonEntityDescription,
 )
 from homeassistant.const import EntityCategory
-from intesis_gw_modbus import IndoorUnitView, IntesisSingleUnitGateway
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .entity import (
-    MULTI_UNIT_ONLY,
-    IntesisEntity,
-    IntesisEntityDescription,
-    async_add_indoor_unit_entities,
-)
-
-if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
-
-    from homeassistant.core import HomeAssistant
-    from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-
-    from .coordinator import IntesisConfigEntry, IntesisCoordinator
+from .coordinator import IntesisConfigEntry, IntesisCoordinator, IntesisUnitCoordinator
+from .entity import IntesisEntity
 
 PARALLEL_UPDATES = 1
 
 
 @dataclass(frozen=True, kw_only=True)
-class IntesisButtonDescription[TargetT](
-    ButtonEntityDescription, IntesisEntityDescription
-):
-    """Describe a command on the gateway, or on one of its indoor units."""
+class IntesisButtonEntityDescription(ButtonEntityDescription):
+    """A command the gateway takes."""
 
-    press_fn: Callable[[TargetT], Awaitable[None]]
+    press_fn: Callable[[IntesisSingleUnitGateway], Awaitable[None]]
 
 
-BUTTONS: Final[tuple[IntesisButtonDescription[IntesisSingleUnitGateway], ...]] = (
-    IntesisButtonDescription(
-        key="reset_error",
-        translation_key="reset_error",
-        report_name="control",
-        device_class=ButtonDeviceClass.RESTART,
-        entity_category=EntityCategory.DIAGNOSTIC,
-        press_fn=lambda d: d.async_reset_error(),
-    ),
-    IntesisButtonDescription(
-        key="reset_gateway",
-        available_without_unit=True,
-        translation_key="reset_gateway",
-        report_name="control",
+GATEWAY_BUTTONS: Final[tuple[IntesisButtonEntityDescription, ...]] = (
+    IntesisButtonEntityDescription(
+        key="restart_gateway",
         device_class=ButtonDeviceClass.RESTART,
         entity_category=EntityCategory.CONFIG,
         entity_registry_enabled_default=False,
-        press_fn=lambda d: d.async_reset_gateway(),
+        press_fn=lambda device: device.async_reset_gateway(),
     ),
 )
 
-INDOOR_UNIT_BUTTONS: Final[tuple[IntesisButtonDescription[IndoorUnitView], ...]] = (
-    IntesisButtonDescription(
-        key="reset_filter",
-        translation_key="reset_filter",
-        report_name="units",
-        families=MULTI_UNIT_ONLY,
-        device_class=ButtonDeviceClass.RESTART,
-        entity_category=EntityCategory.DIAGNOSTIC,
-        press_fn=lambda u: u.async_reset_filter(),
+UNIT_BUTTONS: Final[tuple[IntesisButtonEntityDescription, ...]] = (
+    IntesisButtonEntityDescription(
+        key="clear_external_temperature",
+        translation_key="clear_external_temperature",
+        entity_category=EntityCategory.CONFIG,
+        # Without an external reference the unit regulates on its own sensor
+        press_fn=lambda device: device.async_set_external_temperature(None),
     ),
-    IntesisButtonDescription(
+    IntesisButtonEntityDescription(
         key="reset_error",
         translation_key="reset_error",
-        report_name="units",
-        families=MULTI_UNIT_ONLY,
-        device_class=ButtonDeviceClass.RESTART,
         entity_category=EntityCategory.DIAGNOSTIC,
-        press_fn=lambda u: u.async_reset_error(),
+        press_fn=lambda device: device.async_reset_error(),
     ),
 )
 
 
 async def async_setup_entry(
-    hass: HomeAssistant,  # noqa: ARG001
+    hass: HomeAssistant,
     entry: IntesisConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up the buttons the gateway family offers."""
-    runtime_data = entry.runtime_data
-    coordinator = runtime_data.coordinator
-    device = runtime_data.device
-    if isinstance(device, IntesisSingleUnitGateway):
-        async_add_entities(
-            IntesisButton(coordinator, device, description) for description in BUTTONS
-        )
-        return
-    async_add_indoor_unit_entities(
-        entry,
-        device,
-        async_add_entities,
-        lambda unit: [
-            IntesisButton(coordinator, unit, description, indoor_unit=unit)
-            for description in INDOOR_UNIT_BUTTONS
-        ],
+    """Set up the buttons of the gateway and its air conditioner."""
+    data = entry.runtime_data
+    async_add_entities(
+        [
+            *(
+                IntesisButton(data.gateway, description)
+                for description in GATEWAY_BUTTONS
+            ),
+            *(IntesisButton(data.unit, description) for description in UNIT_BUTTONS),
+        ]
     )
 
 
-class IntesisButton[TargetT](IntesisEntity, ButtonEntity):
-    """A command sent to the gateway or one of its indoor units."""
+class IntesisButton(IntesisEntity, ButtonEntity):
+    """A command for an Intesis gateway or the air conditioner behind it."""
 
-    entity_description: IntesisButtonDescription[TargetT]
+    entity_description: IntesisButtonEntityDescription
 
     def __init__(
         self,
-        coordinator: IntesisCoordinator,
-        target: TargetT,
-        description: IntesisButtonDescription[TargetT],
-        *,
-        indoor_unit: IndoorUnitView | None = None,
+        coordinator: IntesisCoordinator | IntesisUnitCoordinator,
+        description: IntesisButtonEntityDescription,
     ) -> None:
-        """Bind to the object the description commands."""
-        super().__init__(coordinator, description, indoor_unit=indoor_unit)
-        self._target: TargetT = target
+        """Bind to the command the description sends."""
+        # A command reads no value, so no register block has to answer for it
+        super().__init__(coordinator, description.key, None)
+        self.entity_description = description
 
     @override
     async def async_press(self) -> None:
-        await self._async_write(lambda: self.entity_description.press_fn(self._target))
+        """Send the command to the gateway."""
+        await self._async_write(
+            lambda: self.entity_description.press_fn(self.coordinator.device)
+        )

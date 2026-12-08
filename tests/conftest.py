@@ -1,24 +1,24 @@
 # Copyright (c) 2026 Timothy (TimoPtr)
 """Fixtures for the Intesis Modbus integration tests."""
 
-import logging
 from collections.abc import Generator, Iterator
+import logging
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import pytest
-from homeassistant.core import HomeAssistant
 from modbus_connection.mock import MockModbusConnection
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.intesis_modbus.const import DOMAIN
+from homeassistant.core import HomeAssistant
 
-from . import MOCK_SERIAL_ENTRY_DATA, MOCK_SERIAL_ENTRY_OPTIONS, seed_single_unit
+from . import MOCK_ENTRY_DATA, MOCK_ENTRY_OPTIONS, SINGLE_UNIT_REGISTERS
 
 
 @pytest.fixture(autouse=True)
 def fail_on_deprecated_usage(caplog: pytest.LogCaptureFixture) -> Iterator[None]:
-    """
-    Fail any test in which Home Assistant reports a deprecated usage.
+    """Fail any test in which Home Assistant reports a deprecated usage.
 
     Core raises for these reports; for custom integrations it only logs a
     warning that is easy to miss, so treat those reports as errors here.
@@ -47,23 +47,45 @@ def mock_setup_entry() -> Generator[AsyncMock]:
 
 
 @pytest.fixture
-def mock_connection() -> MockModbusConnection:
+def registers() -> dict[int, int]:
+    """Registers a test sets differently from the healthy gateway."""
+    return {}
+
+
+@pytest.fixture
+def mock_connection(registers: dict[int, int]) -> MockModbusConnection:
     """A fake Modbus connection seeded as a healthy MHI single-unit gateway."""
     connection = MockModbusConnection()
-    seed_single_unit(connection.for_unit(1))
+    unit = connection.for_unit(1)
+    for address, value in (SINGLE_UNIT_REGISTERS | registers).items():
+        unit.holding[address] = value
     return connection
 
 
 @pytest.fixture
-def mock_config_entry() -> MockConfigEntry:
+def entry_options() -> dict[str, Any]:
+    """The options of the mock config entry."""
+    return MOCK_ENTRY_OPTIONS
+
+
+@pytest.fixture
+def entry_data() -> dict[str, Any]:
+    """The data of the mock config entry: a gateway on a serial port."""
+    return MOCK_ENTRY_DATA
+
+
+@pytest.fixture
+def mock_config_entry(
+    entry_data: dict[str, Any], entry_options: dict[str, Any]
+) -> MockConfigEntry:
     """Mock a single-unit gateway config entry."""
     return MockConfigEntry(
         domain=DOMAIN,
         entry_id="01JTESTINTESISSINGLE000000",
-        minor_version=2,
-        data=MOCK_SERIAL_ENTRY_DATA,
-        options=MOCK_SERIAL_ENTRY_OPTIONS,
+        data=entry_data,
+        options=entry_options,
         title="INMBSMHI001R000",
+        minor_version=2,
     )
 
 

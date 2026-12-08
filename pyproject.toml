@@ -1,8 +1,8 @@
 [project]
 name = "ha-intesis-modbus"
-version = "0.1.0"
+version = "0.2.0"
 requires-python = ">=3.14"
-dependencies = ["intesis-gw-modbus==0.3.0"]
+dependencies = ["intesis-gw-modbus==0.3.2"]
 
 [project.optional-dependencies]
 test = [
@@ -31,9 +31,18 @@ select = ["ALL"]
 ignore = [
     "ANN401", # Dynamically typed expressions (typing.Any) are disallowed
     "D203", # no-blank-line-before-class (incompatible with formatter)
-    "D212", # multi-line-summary-first-line (incompatible with formatter)
+    "D213", # multi-line-summary-second-line: summaries start on the first line
     "COM812", # incompatible with formatter
     "ISC001", # incompatible with formatter
+    # The code is the Home Assistant core integration, which core checks with
+    # its own rule set. Rules core does not apply to it are off here, so the
+    # code does not have to differ from core to pass.
+    "I001", # imports are sorted the way core sorts them
+    "TC", # core keeps typing-only imports at module level
+    "ARG001", "ARG002", # Home Assistant signatures impose unused arguments
+    "FBT003", # boolean positional values in calls
+    "D401", # first line in imperative mood
+    "EM101", # string literal in an exception
 ]
 
 [tool.ruff.lint.per-file-ignores]

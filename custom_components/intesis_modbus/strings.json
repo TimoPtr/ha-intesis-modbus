@@ -2,14 +2,14 @@
   "config": {
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
-      "unsupported_brand": "This is a {brand} gateway. Its code and error tables are not written yet, so it cannot be set up. See the intesis-gw-modbus library for how to contribute them.",
-      "wrong_device": "The gateway at the new address is not the same model as the one this entry was set up with. Set it up as a new entry instead."
+      "unload_failed": "The gateway could not be stopped to try the new settings. Restart Home Assistant and reconfigure the gateway again.",
+      "unsupported_brand": "This is a {brand} gateway. Its code and error tables are not written yet, so it cannot be set up. See the intesis-gw-modbus library for how to contribute them."
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
-      "device_in_use": "This serial port or host is already in use with other link settings. This gateway always uses 8 data bits, no parity and 2 stop bits, so the other devices on this line must use the same framing and baud rate.",
+      "device_in_use": "This connection is already in use with other link settings. All devices on one line must use the same framing and link settings. On a serial port, this gateway always uses 8 data bits, no parity and 2 stop bits.",
       "gateway_starting": "The gateway is still starting up and does not report its values yet. Wait a few minutes and try again.",
-      "wrong_model": "The gateway answered with a device ID that does not belong to this model. Pick the model that matches the label on the gateway."
+      "unsupported_device": "The device at this unit ID did not identify itself as a supported Intesis gateway. Check the Modbus unit ID."
     },
     "step": {
       "features": {
@@ -21,17 +21,8 @@
         },
         "description": "Confirm what the indoor unit behind the gateway can do."
       },
-      "model": {
-        "data": {
-          "model": "Gateway model"
-        },
-        "data_description": {
-          "model": "The part number printed on the gateway's label."
-        },
-        "description": "The gateway did not identify itself. Pick its model."
-      },
       "reconfigure": {
-        "description": "Update where this gateway is reached, for example after it moved to another serial port or address.",
+        "description": "Update how this gateway is reached, for example after it moved to another serial port or bridge, or its DIP switches changed. Moving it between a serial and a network connection keeps this entry and its history.",
         "menu_options": {
           "reconfigure_serial": "[%key:component::modbus::common::serial_rtu%]",
           "reconfigure_tcp": "[%key:component::modbus::common::modbus_tcp%]"
@@ -48,24 +39,20 @@
           "device": "[%key:component::modbus::common::serial_port_description%]",
           "unit_id": "[%key:component::intesis_modbus::config::step::serial::data_description::unit_id%]"
         },
-        "description": "[%key:component::intesis_modbus::config::step::serial::description%]"
+        "description": "Reach this gateway over a serial port wired to its RS-485 terminals."
       },
       "reconfigure_tcp": {
         "data": {
-          "baudrate": "[%key:component::modbus::common::baud_rate%]",
-          "framing": "[%key:component::intesis_modbus::config::step::tcp::data::framing%]",
           "host": "[%key:common::config_flow::data::host%]",
           "port": "[%key:common::config_flow::data::port%]",
           "unit_id": "[%key:component::intesis_modbus::config::step::serial::data::unit_id%]"
         },
         "data_description": {
-          "baudrate": "[%key:component::intesis_modbus::config::step::tcp::data_description::baudrate%]",
-          "framing": "[%key:component::intesis_modbus::config::step::tcp::data_description::framing%]",
-          "host": "[%key:component::modbus::common::tcp_host_description%]",
+          "host": "[%key:component::intesis_modbus::config::step::tcp::data_description::host%]",
           "port": "[%key:component::modbus::common::tcp_port_description%]",
           "unit_id": "[%key:component::intesis_modbus::config::step::serial::data_description::unit_id%]"
         },
-        "description": "[%key:component::intesis_modbus::config::step::tcp::description%]"
+        "description": "Reach this gateway through a Modbus TCP bridge."
       },
       "serial": {
         "data": {
@@ -78,27 +65,23 @@
           "device": "[%key:component::modbus::common::serial_port_description%]",
           "unit_id": "The gateway's Modbus slave address, set on its SW3 DIP switches. The Intesis default is 1."
         },
-        "description": "Set up a gateway wired to a serial port over RS-485 (8 data bits, no parity, 2 stop bits). The gateway model is detected from its device ID where it reports one."
+        "description": "Set up a gateway wired to a serial port over RS-485 (8 data bits, no parity, 2 stop bits). The gateway model is detected from its device ID."
       },
       "tcp": {
         "data": {
-          "baudrate": "[%key:component::modbus::common::baud_rate%]",
-          "framing": "Framing",
           "host": "[%key:common::config_flow::data::host%]",
           "port": "[%key:common::config_flow::data::port%]",
           "unit_id": "[%key:component::intesis_modbus::config::step::serial::data::unit_id%]"
         },
         "data_description": {
-          "baudrate": "Only used with RTU over TCP: the speed the serial server runs its line at.",
-          "framing": "Modbus TCP for a gateway with an Ethernet port; RTU over TCP for a serial gateway behind a serial server.",
-          "host": "[%key:component::modbus::common::tcp_host_description%]",
+          "host": "The hostname or IP address of the Modbus TCP bridge the gateway is wired to.",
           "port": "[%key:component::modbus::common::tcp_port_description%]",
           "unit_id": "[%key:component::intesis_modbus::config::step::serial::data_description::unit_id%]"
         },
-        "description": "Set up a gateway reached over the network, either a multi-unit gateway with an Ethernet port or a serial gateway behind a serial server."
+        "description": "Set up a gateway reached through a Modbus TCP bridge. The bridge has to drive its RS-485 side with the gateway's baud rate, 8 data bits, no parity and 2 stop bits. The gateway model is detected from its device ID."
       },
       "user": {
-        "description": "An Intesis gateway can be reached over a serial port (RS-485) or over the network.",
+        "description": "An Intesis gateway speaks Modbus RTU over RS-485.\n\nYou can reach it over a serial port its RS-485 terminals are wired to, which covers ports shared over the network by a serial proxy, or through a bridge that speaks Modbus TCP.",
         "menu_options": {
           "serial": "[%key:component::modbus::common::serial_rtu%]",
           "tcp": "[%key:component::modbus::common::modbus_tcp%]"
@@ -109,35 +92,20 @@
   "device": {
     "air_conditioner": {
       "name": "{gateway} air conditioner"
-    },
-    "indoor_unit": {
-      "name": "Indoor unit {number}"
     }
   },
   "entity": {
     "binary_sensor": {
       "alarm": {
         "name": "Alarm"
-      },
-      "compressor": {
-        "name": "Compressor"
-      },
-      "filter_sign": {
-        "name": "Filter sign"
-      },
-      "hw_communication": {
-        "name": "Hardware communication"
       }
     },
     "button": {
+      "clear_external_temperature": {
+        "name": "Clear external temperature reference"
+      },
       "reset_error": {
         "name": "Reset error"
-      },
-      "reset_filter": {
-        "name": "Reset filter sign"
-      },
-      "reset_gateway": {
-        "name": "Reset gateway"
       }
     },
     "climate": {
@@ -169,9 +137,6 @@
       }
     },
     "sensor": {
-      "ambient_temperature": {
-        "name": "Ambient temperature"
-      },
       "control_lock": {
         "name": "Control lock",
         "state": {
@@ -185,27 +150,13 @@
         "name": "Error",
         "state": {
           "communication_error": "Communication error with the unit",
-          "initialising": "Initialising",
+          "initialising": "Initializing",
           "none": "No error",
           "unit_error": "Unit error"
-        },
-        "state_attributes": {
-          "code": {
-            "name": "Code"
-          },
-          "description": {
-            "name": "Description"
-          },
-          "error_address": {
-            "name": "Indoor unit number"
-          },
-          "remote_controller_code": {
-            "name": "Remote controller code"
-          }
         }
       },
-      "fan_speed_count": {
-        "name": "Fan speed count"
+      "error_code": {
+        "name": "Error code"
       },
       "input_reference_temperature": {
         "name": "Input reference temperature"
@@ -222,20 +173,11 @@
       "return_path_temperature": {
         "name": "Return path temperature"
       },
-      "setpoint_max": {
-        "name": "Maximum setpoint"
-      },
-      "setpoint_min": {
-        "name": "Minimum setpoint"
-      },
       "undervoltage_hours": {
         "name": "Undervoltage time"
       }
     },
     "switch": {
-      "block_periodic_sendings": {
-        "name": "Block repeated commands"
-      },
       "gateway_disabled": {
         "name": "Gateway disabled"
       },
@@ -251,6 +193,9 @@
     }
   },
   "exceptions": {
+    "gateway_initialising": {
+      "message": "The gateway is starting up."
+    },
     "gateway_unavailable": {
       "message": "The gateway does not answer."
     },
@@ -260,28 +205,14 @@
     "no_component_answered": {
       "message": "The gateway answered none of the register blocks."
     },
-    "no_indoor_units": {
-      "message": "The gateway lists no indoor unit yet. It is probably still starting up."
-    },
     "unit_unreachable": {
       "message": "The gateway cannot reach the air conditioner."
-    },
-    "unsupported_value": {
-      "message": "This unit does not support that value."
     },
     "write_failed": {
       "message": "The gateway did not accept the command."
     },
     "wrong_model": {
-      "message": "The gateway on this port reports another device ID than the model this entry was set up as. Reconfigure the entry with the right model."
-    }
-  },
-  "selector": {
-    "framing": {
-      "options": {
-        "rtu_over_tcp": "RTU over TCP (serial server)",
-        "tcp": "[%key:component::modbus::common::modbus_tcp%]"
-      }
+      "message": "The gateway on this port reports another device ID than the model this entry was set up as. Remove the entry and set the gateway up again."
     }
   }
 }
