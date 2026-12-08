@@ -10,6 +10,9 @@ apart from the import paths, the copyright header, the manifest fields a
 custom integration needs (`version`, `issue_tracker`, and a `documentation`
 URL that points here), the formatting that follows from the shorter import
 path and the changes under test, which the README lists.
+The snapshots are generated with the pinned `pytest-homeassistant`, which
+can record an entity differently from core's development harness (for
+example `disabled_by` of an entity disabled by default).
 A change that is not meant for core does not belong here.
 
 The project is independent of HMS Networks and Intesis; keep the README's
