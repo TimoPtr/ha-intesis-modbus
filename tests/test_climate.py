@@ -1,40 +1,12 @@
 # Copyright (c) 2026 Timothy (TimoPtr)
 """Tests for the Intesis Modbus climate platform."""
 
-from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
-import pytest
 from freezegun.api import FrozenDateTimeFactory
-from homeassistant.components.climate import (
-    ATTR_FAN_MODE,
-    ATTR_HVAC_MODE,
-    ATTR_SWING_MODE,
-    SERVICE_SET_FAN_MODE,
-    SERVICE_SET_HVAC_MODE,
-    SERVICE_SET_SWING_MODE,
-    SERVICE_SET_TEMPERATURE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    ClimateEntityFeature,
-    HVACMode,
-)
-from homeassistant.components.climate import (
-    DOMAIN as CLIMATE_DOMAIN,
-)
-from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_TEMPERATURE,
-    STATE_UNAVAILABLE,
-    STATE_UNKNOWN,
-    Platform,
-)
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from homeassistant.helpers import entity_registry as er
 from modbus_connection import IllegalDataAddressError, ModbusTimeoutError
 from modbus_connection.mock import MockModbusConnection, WriteEvent
+import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
     async_fire_time_changed,
@@ -42,19 +14,42 @@ from pytest_homeassistant.common import (
 )
 from syrupy.assertion import SnapshotAssertion
 
-from custom_components.intesis_modbus.const import (
-    CONF_HAS_VANE,
-    DOMAIN,
-    SCAN_INTERVAL,
+from homeassistant.components.climate import (
+    DOMAIN as CLIMATE_DOMAIN,
+    ClimateEntityCapabilityAttribute,
+    ClimateEntityFeature,
+    ClimateEntityStateAttribute,
+    ClimateService,
+    ClimateServiceArgument,
+    HVACMode,
 )
+from homeassistant.components.homeassistant import (
+    DOMAIN as HOMEASSISTANT_DOMAIN,
+    HomeAssistantService,
+)
+from custom_components.intesis_modbus.const import CONF_HAS_VANE, DOMAIN
+from custom_components.intesis_modbus.coordinator import SCAN_INTERVAL
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import (
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    CommonServiceArgument,
+    EntityStateAttribute,
+    Platform,
+    TargetKey,
+)
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import entity_registry as er
+from homeassistant.setup import async_setup_component
 
-from . import MOCK_SERIAL_ENTRY_DATA, seed_initialising_single_unit
+from . import INIT_VALUE, INITIALISING_REGISTERS, SINGLE_UNIT_REGISTERS
 
 ENTITY_ID = "climate.inmbsmhi001r000_air_conditioner"
 
 
 async def _poll(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> None:
-    freezer.tick(timedelta(seconds=SCAN_INTERVAL))
+    freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
@@ -74,75 +69,39 @@ async def test_climate_snapshot(
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
 
 
-async def test_climate_state(
+@pytest.mark.parametrize("registers", [{21: 3}])
+async def test_fan_mode_powerful_not_offered_on_three_speed_unit(
     hass: HomeAssistant, init_integration: MockConfigEntry
 ) -> None:
-    """The entity reflects every register the gateway reports."""
-    state = hass.states.get(ENTITY_ID)
-    assert state is not None
-    assert state.state == HVACMode.HEAT
-    attrs = state.attributes
-    assert attrs["current_temperature"] == 20.3
-    assert attrs["temperature"] == 21.5
-    assert attrs["fan_mode"] == "medium"
-    assert attrs["swing_mode"] == "swing"
-    assert attrs["min_temp"] == 16
-    assert attrs["max_temp"] == 30
-    assert attrs["target_temp_step"] == 0.5
-    assert attrs["fan_modes"] == ["auto", "low", "medium", "high", "powerful"]
-    assert attrs["hvac_modes"] == [
-        "off",
-        "heat_cool",
-        "heat",
-        "dry",
-        "fan_only",
-        "cool",
-    ]
-    assert attrs["swing_modes"] == [
-        "position_1",
-        "position_2",
-        "position_3",
-        "position_4",
-        "swing",
-    ]
-    assert "hvac_action" not in attrs
-
-
-async def test_fan_mode_powerful_not_offered_on_three_speed_unit(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_get_unit: MagicMock,
-    mock_connection: MockModbusConnection,
-) -> None:
     """A unit with three speeds does not list powerful."""
-    mock_connection.for_unit(1).holding[21] = 3
-    mock_config_entry.add_to_hass(hass)
-    await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert state.attributes["fan_modes"] == ["auto", "low", "medium", "high"]
+    assert state.attributes[ClimateEntityCapabilityAttribute.FAN_MODES] == [
+        "auto",
+        "low",
+        "medium",
+        "high",
+    ]
 
 
+@pytest.mark.parametrize("registers", [{21: 3}])
 async def test_set_unsupported_fan_mode_raises(
     hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_get_unit: MagicMock,
+    init_integration: MockConfigEntry,
     mock_connection: MockModbusConnection,
 ) -> None:
     """Asking a three-speed unit for powerful is refused before any write."""
     unit = mock_connection.for_unit(1)
-    unit.holding[21] = 3
-    mock_config_entry.add_to_hass(hass)
-    await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
     writes: list[WriteEvent] = []
     unit.on_write(writes.append)
     with pytest.raises(ServiceValidationError) as err:
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_FAN_MODE,
-            {ATTR_ENTITY_ID: ENTITY_ID, ATTR_FAN_MODE: "powerful"},
+            ClimateService.SET_FAN_MODE,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                ClimateServiceArgument.FAN_MODE: "powerful",
+            },
             blocking=True,
         )
     assert err.value.translation_domain == CLIMATE_DOMAIN
@@ -150,25 +109,24 @@ async def test_set_unsupported_fan_mode_raises(
     assert writes == []
 
 
+@pytest.mark.parametrize("registers", [{0: 0}])
 async def test_set_hvac_mode_cool_turns_on(
     hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_get_unit: MagicMock,
+    init_integration: MockConfigEntry,
     mock_connection: MockModbusConnection,
 ) -> None:
     """Picking a mode on a unit that is off sets the mode, then turns it on."""
     unit = mock_connection.for_unit(1)
-    unit.holding[0] = 0
-    mock_config_entry.add_to_hass(hass)
-    await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
     assert hass.states.get(ENTITY_ID).state == HVACMode.OFF
     writes: list[WriteEvent] = []
     unit.on_write(writes.append)
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_HVAC_MODE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_HVAC_MODE: HVACMode.COOL},
+        ClimateService.SET_HVAC_MODE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.COOL,
+        },
         blocking=True,
     )
     assert [(w.address, w.values[0]) for w in writes] == [(1, 4), (0, 1)]
@@ -185,8 +143,11 @@ async def test_set_hvac_mode_off(
     mock_connection.for_unit(1).on_write(writes.append)
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_HVAC_MODE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_HVAC_MODE: HVACMode.OFF},
+        ClimateService.SET_HVAC_MODE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.OFF,
+        },
         blocking=True,
     )
     assert [(w.address, w.values[0]) for w in writes] == [(0, 0)]
@@ -203,64 +164,14 @@ async def test_set_hvac_mode_heat_while_on(
     mock_connection.for_unit(1).on_write(writes.append)
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_HVAC_MODE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_HVAC_MODE: HVACMode.DRY},
-        blocking=True,
-    )
-    assert [(w.address, w.values[0]) for w in writes] == [(1, 2), (0, 1)]
-
-
-async def test_set_temperature_with_hvac_mode(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_get_unit: MagicMock,
-    mock_connection: MockModbusConnection,
-) -> None:
-    """A temperature sent together with a mode applies both on a unit that is off."""
-    unit = mock_connection.for_unit(1)
-    unit.holding[0] = 0
-    mock_config_entry.add_to_hass(hass)
-    await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
-    writes: list[WriteEvent] = []
-    unit.on_write(writes.append)
-    await hass.services.async_call(
-        CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
+        ClimateService.SET_HVAC_MODE,
         {
-            ATTR_ENTITY_ID: ENTITY_ID,
-            ATTR_TEMPERATURE: 22,
-            ATTR_HVAC_MODE: HVACMode.HEAT_COOL,
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.DRY,
         },
         blocking=True,
     )
-    assert [(w.address, w.values[0]) for w in writes] == [(1, 0), (0, 1), (4, 220)]
-    state = hass.states.get(ENTITY_ID)
-    assert state.state == HVACMode.HEAT_COOL
-    assert state.attributes["temperature"] == 22
-
-
-async def test_set_temperature_with_unsupported_hvac_mode_raises(
-    hass: HomeAssistant,
-    init_integration: MockConfigEntry,
-    mock_connection: MockModbusConnection,
-) -> None:
-    """A mode the unit does not have is refused before any write."""
-    writes: list[WriteEvent] = []
-    mock_connection.for_unit(1).on_write(writes.append)
-    with pytest.raises(ServiceValidationError) as err:
-        await hass.services.async_call(
-            CLIMATE_DOMAIN,
-            SERVICE_SET_TEMPERATURE,
-            {
-                ATTR_ENTITY_ID: ENTITY_ID,
-                ATTR_TEMPERATURE: 22,
-                ATTR_HVAC_MODE: HVACMode.AUTO,
-            },
-            blocking=True,
-        )
-    assert err.value.translation_key == "not_valid_hvac_mode"
-    assert writes == []
+    assert [(w.address, w.values[0]) for w in writes] == [(1, 2), (0, 1)]
 
 
 async def test_set_temperature_fan_swing(
@@ -274,28 +185,102 @@ async def test_set_temperature_fan_swing(
     mock_connection.for_unit(1).on_write(writes.append)
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_TEMPERATURE: 24.5},
+        ClimateService.SET_TEMPERATURE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.TEMPERATURE: 24.5},
         blocking=True,
     )
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_FAN_MODE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_FAN_MODE: "high"},
+        ClimateService.SET_FAN_MODE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.FAN_MODE: "high"},
         blocking=True,
     )
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_SWING_MODE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_SWING_MODE: "position_2"},
+        ClimateService.SET_SWING_MODE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ClimateServiceArgument.SWING_MODE: "position_2",
+        },
         blocking=True,
     )
     assert [(w.address, w.values[0]) for w in writes] == [(4, 245), (2, 3), (3, 2)]
     await _poll(hass, freezer)  # the refresh after a write is debounced
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes["temperature"] == 24.5
-    assert state.attributes["fan_mode"] == "high"
-    assert state.attributes["swing_mode"] == "position_2"
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 24.5
+    assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == "high"
+    assert state.attributes[ClimateEntityStateAttribute.SWING_MODE] == "position_2"
+
+
+@pytest.mark.parametrize("registers", [{0: 0}])
+async def test_set_temperature_with_hvac_mode(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    mock_connection: MockModbusConnection,
+) -> None:
+    """A temperature sent together with a mode applies both on a unit that is off."""
+    unit = mock_connection.for_unit(1)
+    writes: list[WriteEvent] = []
+    unit.on_write(writes.append)
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.SET_TEMPERATURE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ClimateServiceArgument.TEMPERATURE: 22,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.COOL,
+        },
+        blocking=True,
+    )
+    assert [(w.address, w.values[0]) for w in writes] == [(1, 4), (0, 1), (4, 220)]
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == HVACMode.COOL
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 22
+
+
+async def test_set_temperature_with_unsupported_hvac_mode_raises(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    mock_connection: MockModbusConnection,
+) -> None:
+    """A mode the unit does not have is refused before any write."""
+    writes: list[WriteEvent] = []
+    mock_connection.for_unit(1).on_write(writes.append)
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.SET_TEMPERATURE,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                ClimateServiceArgument.TEMPERATURE: 22,
+                ClimateServiceArgument.HVAC_MODE: HVACMode.AUTO,
+            },
+            blocking=True,
+        )
+    assert err.value.translation_domain == CLIMATE_DOMAIN
+    assert err.value.translation_key == "not_valid_hvac_mode"
+    assert writes == []
+
+
+async def test_set_hvac_mode_heat_cool(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    mock_connection: MockModbusConnection,
+) -> None:
+    """Heat/cool selects the automatic mode of the unit."""
+    writes: list[WriteEvent] = []
+    mock_connection.for_unit(1).on_write(writes.append)
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.SET_HVAC_MODE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT_COOL,
+        },
+        blocking=True,
+    )
+    assert [(w.address, w.values[0]) for w in writes] == [(1, 0), (0, 1)]
+    assert hass.states.get(ENTITY_ID).state == HVACMode.HEAT_COOL
 
 
 async def test_set_temperature_out_of_range_raises(
@@ -305,8 +290,8 @@ async def test_set_temperature_out_of_range_raises(
     with pytest.raises(ServiceValidationError) as err:
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_TEMPERATURE,
-            {ATTR_ENTITY_ID: ENTITY_ID, ATTR_TEMPERATURE: 31},
+            ClimateService.SET_TEMPERATURE,
+            {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.TEMPERATURE: 31},
             blocking=True,
         )
     assert err.value.translation_domain == CLIMATE_DOMAIN
@@ -323,35 +308,85 @@ async def test_write_failure_raises_home_assistant_error(
     with pytest.raises(HomeAssistantError) as err:
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_TEMPERATURE,
-            {ATTR_ENTITY_ID: ENTITY_ID, ATTR_TEMPERATURE: 22},
+            ClimateService.SET_TEMPERATURE,
+            {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.TEMPERATURE: 22},
             blocking=True,
         )
     assert not isinstance(err.value, ServiceValidationError)
     assert err.value.translation_domain == DOMAIN
     assert err.value.translation_key == "write_failed"
+    assert err.value.translation_placeholders is None
 
 
-async def test_initialising_gateway_climate_unknown(
+async def test_write_failing_midway_shows_what_was_applied(
     hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_get_unit: MagicMock,
+    init_integration: MockConfigEntry,
     mock_connection: MockModbusConnection,
 ) -> None:
-    """While the gateway initialises the entity is unknown, not 3276.8 °C."""
-    seed_initialising_single_unit(mock_connection.for_unit(1))
-    mock_config_entry.add_to_hass(hass)
-    await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    """The mode the gateway took before the setpoint failed is shown at once."""
+    mock_connection.for_unit(1).fail_write(4, ModbusTimeoutError())
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.SET_TEMPERATURE,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                ClimateServiceArgument.TEMPERATURE: 22,
+                ClimateServiceArgument.HVAC_MODE: HVACMode.COOL,
+            },
+            blocking=True,
+        )
+    assert hass.states.get(ENTITY_ID).state == HVACMode.COOL
+
+
+async def test_manual_update_polls_the_gateway(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    mock_connection: MockModbusConnection,
+) -> None:
+    """Updating the entity by hand reads the gateway, without the next poll."""
+    assert await async_setup_component(hass, HOMEASSISTANT_DOMAIN, {})
+    mock_connection.for_unit(1).holding[1] = 4
+    await hass.services.async_call(
+        HOMEASSISTANT_DOMAIN,
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: ENTITY_ID},
+        blocking=True,
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(ENTITY_ID).state == HVACMode.COOL
+
+
+@pytest.mark.parametrize("registers", [INITIALISING_REGISTERS])
+async def test_initialising_gateway_climate_unavailable_until_started(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    init_integration: MockConfigEntry,
+    mock_connection: MockModbusConnection,
+) -> None:
+    """The placeholders a starting gateway reads are not shown as a state."""
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
+    unit = mock_connection.for_unit(1)
+    for address, value in SINGLE_UNIT_REGISTERS.items():
+        unit.holding[address] = value
+    await _poll(hass, freezer)
+    assert hass.states.get(ENTITY_ID).state == HVACMode.HEAT
+
+
+@pytest.mark.parametrize(
+    "registers",
+    [
+        pytest.param({0: INIT_VALUE}, id="no_power"),
+        pytest.param({1: INIT_VALUE}, id="no_mode_while_on"),
+    ],
+)
+async def test_register_without_a_value_is_unknown(
+    hass: HomeAssistant, init_integration: MockConfigEntry
+) -> None:
+    """A unit whose power or mode register holds no value yet has no state."""
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == STATE_UNKNOWN
-    assert state.attributes["current_temperature"] is None
-    assert state.attributes["temperature"] is None
-    assert state.attributes["min_temp"] == 16
-    assert state.attributes["max_temp"] == 30
-    assert state.attributes["fan_mode"] is None
-    assert state.attributes["swing_mode"] is None
 
 
 async def test_timeout_marks_unavailable_then_recovers(
@@ -372,31 +407,60 @@ async def test_timeout_marks_unavailable_then_recovers(
     assert mock_get_unit.call_count == 1
 
 
-async def test_partial_failure_only_hides_that_subsystem(
+async def test_other_subsystem_failing_keeps_climate_available(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
     init_integration: MockConfigEntry,
     mock_connection: MockModbusConnection,
-    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """One refused block is logged once; the climate entity stays available."""
+    """A refused block the climate entity does not read leaves it available."""
     mock_connection.for_unit(1).fail_read(60, IllegalDataAddressError())
     await _poll(hass, freezer)
-    coordinator = init_integration.runtime_data.coordinator
-    assert coordinator.last_update_success
-    assert "temperatures" in coordinator.data.failed
+    assert "temperatures failed to refresh" in caplog.text
     assert hass.states.get(ENTITY_ID).state == HVACMode.HEAT
-    assert caplog.text.count("temperatures failed to refresh") == 1
+
+
+async def test_control_subsystem_failing_makes_climate_unavailable(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+    init_integration: MockConfigEntry,
+    mock_connection: MockModbusConnection,
+) -> None:
+    """A refused control block hides the climate entity, others still answer."""
+    mock_connection.for_unit(1).fail_read(0, IllegalDataAddressError())
     await _poll(hass, freezer)
-    assert caplog.text.count("temperatures failed to refresh") == 1
-    mock_connection.for_unit(1).fail_read(60, None)
+    assert "control failed to refresh" in caplog.text
+    assert "Error fetching" not in caplog.text
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
+
+
+async def test_subsystem_failure_and_recovery_are_logged_once(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+    init_integration: MockConfigEntry,
+    mock_connection: MockModbusConnection,
+) -> None:
+    """A failing block is logged when it fails and when it answers again."""
+    unit = mock_connection.for_unit(1)
+    unit.fail_read(0, IllegalDataAddressError())
     await _poll(hass, freezer)
-    assert "temperatures is available again" in caplog.text
+    await _poll(hass, freezer)
+    assert caplog.text.count("control failed to refresh") == 1
+    assert "control is available again" not in caplog.text
+    unit.fail_read(0, None)
+    await _poll(hass, freezer)
+    await _poll(hass, freezer)
+    assert caplog.text.count("control is available again") == 1
+    assert hass.states.get(ENTITY_ID).state == HVACMode.HEAT
 
 
 async def test_every_subsystem_failing_is_an_update_failure(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
     init_integration: MockConfigEntry,
     mock_connection: MockModbusConnection,
 ) -> None:
@@ -405,7 +469,8 @@ async def test_every_subsystem_failing_is_an_update_failure(
     for address in (0, 13, 21, 31, 46, 55, 60, 65, 81, 97):
         unit.fail_read(address, IllegalDataAddressError())
     await _poll(hass, freezer)
-    assert not init_integration.runtime_data.coordinator.last_update_success
+    assert "Error fetching INMBSMHI001R000 data" in caplog.text
+    assert "failed to refresh, its entities" not in caplog.text
     assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
 
 
@@ -414,37 +479,136 @@ async def test_turn_on_and_off(
     init_integration: MockConfigEntry,
     mock_connection: MockModbusConnection,
 ) -> None:
-    """The turn on and turn off actions write the power register."""
+    """Each action writes the power register and shows what the gateway took."""
     writes: list[WriteEvent] = []
     mock_connection.for_unit(1).on_write(writes.append)
     await hass.services.async_call(
-        CLIMATE_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        CLIMATE_DOMAIN,
+        ClimateService.TURN_OFF,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
     )
+    assert hass.states.get(ENTITY_ID).state == HVACMode.OFF
     await hass.services.async_call(
-        CLIMATE_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        CLIMATE_DOMAIN,
+        ClimateService.TURN_ON,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
     )
+    assert hass.states.get(ENTITY_ID).state == HVACMode.HEAT
     assert [(w.address, w.values[0]) for w in writes] == [(0, 0), (0, 1)]
 
 
+@pytest.mark.parametrize("entry_options", [{CONF_HAS_VANE: False}])
 async def test_unit_without_vane_has_no_swing(
-    hass: HomeAssistant,
-    mock_get_unit: MagicMock,
+    hass: HomeAssistant, init_integration: MockConfigEntry
 ) -> None:
     """An entry set up without a vane offers no swing mode at all."""
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        entry_id="01JTESTINTESISNOVANE000000",
-        minor_version=2,
-        data=MOCK_SERIAL_ENTRY_DATA,
-        options={CONF_HAS_VANE: False},
-        title="INMBSMHI001R000",
-    )
-    entry.add_to_hass(hass)
-    await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert "swing_mode" not in state.attributes
-    assert "swing_modes" not in state.attributes
-    assert not state.attributes["supported_features"] & ClimateEntityFeature.SWING_MODE
-    assert state.attributes["fan_mode"] == "medium"
+    assert ClimateEntityStateAttribute.SWING_MODE not in state.attributes
+    assert ClimateEntityCapabilityAttribute.SWING_MODES not in state.attributes
+    assert (
+        not state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        & ClimateEntityFeature.SWING_MODE
+    )
+    assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == "medium"
+
+
+async def test_unreachable_indoor_unit_is_unavailable_then_recovers(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    init_integration: MockConfigEntry,
+    mock_connection: MockModbusConnection,
+) -> None:
+    """A gateway that lost its air conditioner answers, but the unit is gone."""
+    unit = mock_connection.for_unit(1)
+    unit.holding[11] = 65535
+    await _poll(hass, freezer)
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
+    unit.holding[11] = 0
+    await _poll(hass, freezer)
+    assert hass.states.get(ENTITY_ID).state == HVACMode.HEAT
+
+
+@pytest.mark.parametrize(
+    "error_code",
+    [
+        pytest.param(65535, id="unreachable"),
+        pytest.param(65532, id="gateway_initialising"),
+    ],
+)
+async def test_unreachable_indoor_unit_is_logged_once(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+    init_integration: MockConfigEntry,
+    mock_connection: MockModbusConnection,
+    error_code: int,
+) -> None:
+    """Losing the air conditioner and getting it back are each logged once."""
+    unit = mock_connection.for_unit(1)
+    unit.holding[11] = error_code
+    await _poll(hass, freezer)
+    await _poll(hass, freezer)
+    assert caplog.text.count("INMBSMHI001R000 air conditioner is unavailable") == 1
+    assert "Error fetching" not in caplog.text
+    assert "data recovered" not in caplog.text
+    unit.holding[11] = 0
+    await _poll(hass, freezer)
+    await _poll(hass, freezer)
+    assert (
+        caplog.text.count("Fetching INMBSMHI001R000 air conditioner data recovered")
+        == 1
+    )
+
+
+async def test_silent_gateway_is_logged_once(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+    init_integration: MockConfigEntry,
+    mock_connection: MockModbusConnection,
+) -> None:
+    """A gateway that stops answering takes the air conditioner with it."""
+    mock_connection.for_unit(1).fail_requests(ModbusTimeoutError())
+    await _poll(hass, freezer)
+    await _poll(hass, freezer)
+    assert caplog.text.count("Error fetching INMBSMHI001R000 data") == 1
+    assert caplog.text.count("INMBSMHI001R000 air conditioner is unavailable") == 1
+    mock_connection.for_unit(1).fail_requests(None)
+    await _poll(hass, freezer)
+    await _poll(hass, freezer)
+    assert caplog.text.count("Fetching INMBSMHI001R000 data recovered") == 1
+    assert (
+        caplog.text.count("Fetching INMBSMHI001R000 air conditioner data recovered")
+        == 1
+    )
+
+
+async def test_temperature_format_follows_the_dip_switches(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    init_integration: MockConfigEntry,
+    mock_connection: MockModbusConnection,
+) -> None:
+    """A gateway switched to whole degrees is read and written in whole degrees."""
+    unit = mock_connection.for_unit(1)
+    for address, value in {4: 22, 5: 20, 23: 22, 24: 30, 25: 16}.items():
+        unit.holding[address] = value
+    await _poll(hass, freezer)
+    state = hass.states.get(ENTITY_ID)
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 22
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 20
+    assert state.attributes[ClimateEntityCapabilityAttribute.MIN_TEMP] == 16
+    assert state.attributes[ClimateEntityCapabilityAttribute.MAX_TEMP] == 30
+    assert state.attributes[ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP] == 1
+    writes: list[WriteEvent] = []
+    unit.on_write(writes.append)
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.SET_TEMPERATURE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.TEMPERATURE: 24},
+        blocking=True,
+    )
+    assert [(w.address, w.values[0]) for w in writes] == [(4, 24)]

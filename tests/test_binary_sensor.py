@@ -1,15 +1,12 @@
 # Copyright (c) 2026 Timothy (TimoPtr)
 """Tests for the Intesis Modbus binary sensor platform."""
 
-from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
-import pytest
 from freezegun.api import FrozenDateTimeFactory
-from homeassistant.const import STATE_OFF, STATE_ON, Platform
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er
+from modbus_connection import IllegalDataAddressError
 from modbus_connection.mock import MockModbusConnection
+import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
     async_fire_time_changed,
@@ -17,12 +14,23 @@ from pytest_homeassistant.common import (
 )
 from syrupy.assertion import SnapshotAssertion
 
-from custom_components.intesis_modbus.const import SCAN_INTERVAL
+from custom_components.intesis_modbus.coordinator import SCAN_INTERVAL
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, Platform
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
-PREFIX = "binary_sensor.inmbsmhi001r000_"
+from . import INITIALISING_REGISTERS, SINGLE_UNIT_REGISTERS
+
+ALARM = "binary_sensor.inmbsmhi001r000_air_conditioner_alarm"
+WINDOW = "binary_sensor.inmbsmhi001r000_air_conditioner_window"
 
 
-@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def _poll(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> None:
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
 async def test_all_binary_sensors_snapshot(
     hass: HomeAssistant,
     snapshot: SnapshotAssertion,
@@ -34,24 +42,92 @@ async def test_all_binary_sensors_snapshot(
     with patch("custom_components.intesis_modbus.PLATFORMS", [Platform.BINARY_SENSOR]):
         mock_config_entry.add_to_hass(hass)
         await hass.config_entries.async_setup(mock_config_entry.entry_id)
-        await hass.async_block_till_done()
+        await hass.async_block_till_done(wait_background_tasks=True)
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
 
 
-async def test_alarm_and_window(
+@pytest.mark.parametrize(
+    ("address", "entity_id", "other"),
+    [
+        pytest.param(10, ALARM, WINDOW, id="alarm"),
+        pytest.param(31, WINDOW, ALARM, id="window"),
+    ],
+)
+@pytest.mark.usefixtures("init_integration")
+async def test_binary_sensor_follows_its_own_register(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
-    init_integration: MockConfigEntry,
+    mock_connection: MockModbusConnection,
+    address: int,
+    entity_id: str,
+    other: str,
+) -> None:
+    """The alarm follows register 10 and the window register 31, each alone."""
+    assert hass.states.get(entity_id).state == STATE_OFF
+    mock_connection.for_unit(1).holding[address] = 1
+    await _poll(hass, freezer)
+    assert hass.states.get(entity_id).state == STATE_ON
+    assert hass.states.get(other).state == STATE_OFF
+
+
+@pytest.mark.parametrize(
+    ("address", "entity_id", "other"),
+    [
+        pytest.param(0, ALARM, WINDOW, id="control"),
+        pytest.param(31, WINDOW, ALARM, id="window"),
+    ],
+)
+@pytest.mark.usefixtures("init_integration")
+async def test_failed_block_only_takes_its_own_binary_sensor(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_connection: MockModbusConnection,
+    address: int,
+    entity_id: str,
+    other: str,
+) -> None:
+    """A binary sensor goes unavailable alone with its block, and comes back."""
+    unit = mock_connection.for_unit(1)
+    unit.fail_read(address, IllegalDataAddressError())
+    await _poll(hass, freezer)
+    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+    assert hass.states.get(other).state == STATE_OFF
+    unit.fail_read(address, None)
+    await _poll(hass, freezer)
+    assert hass.states.get(entity_id).state == STATE_OFF
+
+
+@pytest.mark.parametrize("registers", [INITIALISING_REGISTERS])
+@pytest.mark.usefixtures("init_integration")
+async def test_initialising_gateway_reports_no_alarm(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
     mock_connection: MockModbusConnection,
 ) -> None:
-    """Alarm and window status follow registers 10 and 31."""
-    assert hass.states.get(PREFIX + "air_conditioner_alarm").state == STATE_OFF
-    assert hass.states.get(PREFIX + "air_conditioner_window").state == STATE_OFF
+    """The alarm the gateway reads while it starts up is not shown as a problem."""
+    assert hass.states.get(ALARM).state == STATE_UNAVAILABLE
+    assert hass.states.get(WINDOW).state == STATE_UNAVAILABLE
     unit = mock_connection.for_unit(1)
-    unit.holding[10] = 1
-    unit.holding[31] = 1
-    freezer.tick(timedelta(seconds=SCAN_INTERVAL))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get(PREFIX + "air_conditioner_alarm").state == STATE_ON
-    assert hass.states.get(PREFIX + "air_conditioner_window").state == STATE_ON
+    for address, value in SINGLE_UNIT_REGISTERS.items():
+        unit.holding[address] = value
+    await _poll(hass, freezer)
+    assert hass.states.get(ALARM).state == STATE_OFF
+    assert hass.states.get(WINDOW).state == STATE_OFF
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_unreachable_air_conditioner_takes_its_binary_sensors(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_connection: MockModbusConnection,
+) -> None:
+    """The binary sensors go unavailable with the air conditioner and come back."""
+    unit = mock_connection.for_unit(1)
+    unit.holding[11] = 65535
+    await _poll(hass, freezer)
+    assert hass.states.get(ALARM).state == STATE_UNAVAILABLE
+    assert hass.states.get(WINDOW).state == STATE_UNAVAILABLE
+    unit.holding[11] = 0
+    await _poll(hass, freezer)
+    assert hass.states.get(ALARM).state == STATE_OFF
+    assert hass.states.get(WINDOW).state == STATE_OFF

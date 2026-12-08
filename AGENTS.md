@@ -3,8 +3,17 @@
 You are helping maintain `intesis_modbus`, a Home Assistant custom integration
 for Intesis INMBS Modbus air-conditioner gateways, distributed through HACS and
 built on the [intesis-gw-modbus](https://github.com/TimoPtr/intesis-gw-modbus)
-library. The same integration is being proposed for Home Assistant core; this
-repository will be archived once the core version ships.
+library. The integration is part of Home Assistant core. This repository is a
+mirror of the core integration, used to test changes on real gateways before
+they are proposed for core. The code and the tests stay identical to core's,
+apart from the import paths, the copyright header, the manifest fields a
+custom integration needs (`version`, `issue_tracker`, and a `documentation`
+URL that points here), the formatting that follows from the shorter import
+path and the changes under test, which the README lists.
+The snapshots are generated with the pinned `pytest-homeassistant`, which
+can record an entity differently from core's development harness (for
+example `disabled_by` of an entity disabled by default).
+A change that is not meant for core does not belong here.
 
 The project is independent of HMS Networks and Intesis; keep the README's
 disclaimer and never present it as official.
@@ -22,17 +31,18 @@ yamllint .
 ## Layout
 
 - `custom_components/intesis_modbus/`: the integration. `config_flow.py`
-  (serial or network link, probe, model, temperature format, vane),
-  `coordinator.py` (one poll per gateway every 15 seconds), `entity.py` (base
-  entity, availability, write error handling, entities for indoor units that
-  appear later), one module per platform (`climate`, `sensor`, `binary_sensor`,
-  `number`, `switch`, `button`), `diagnostics.py`, `helpers.py`, `const.py`.
+  (serial port or Modbus TCP bridge, probe, temperature format, vane),
+  `coordinator.py` (one poll per gateway every 15 seconds, and the air
+  conditioner following it), `entity.py` (base entity, availability, write
+  error handling), one module per platform (`climate`, `sensor`,
+  `binary_sensor`, `number`, `switch`, `button`), `diagnostics.py`,
+  `helpers.py`, `const.py`.
 - `custom_components/intesis_modbus/brand/`: the icons HACS and Home Assistant
   show. They are the official Intesis wordmark from hms-networks.com, rendered
   in black for light themes and in its original white for the `dark_`
   variants; do not redraw or restyle it.
 - `tests/`: one module per platform plus the config flow, setup and
-  multi-unit gateways, with syrupy snapshots in `tests/snapshots/`.
+  diagnostics, with syrupy snapshots in `tests/snapshots/`.
 
 ## Development standards
 
@@ -47,9 +57,9 @@ yamllint .
 - The integration never opens a serial port or socket itself: links come from
   the `modbus` integration's shared connection, and register knowledge lives
   in the library. A register fact that is wrong is fixed in the library.
-- Typing-only imports go under `if TYPE_CHECKING:`. A `# noqa` is acceptable
-  only where a Home Assistant signature imposes it, such as an unused `hass`
-  argument.
+- Code style follows Home Assistant core, so the code can stay identical to
+  it: the ruff rules core does not apply are turned off in `pyproject.toml`
+  rather than worked around in the code.
 
 ## Testing
 
@@ -68,6 +78,9 @@ deprecated usage.
 - Workflows pin actions by SHA, declare the least permissions and document
   every permission with a comment; `zizmor` must stay clean.
 - Renovate keeps dependencies and actions current (`renovate.json5`).
+- CI runs the HACS validation but not hassfest: hassfest rejects a library
+  version other than the one the released Home Assistant ships, and testing a
+  newer library before core has it is what this repository is for.
 - Releases are GitHub releases tagged `vX.Y.Z` after bumping `version` in
   `custom_components/intesis_modbus/manifest.json` and `pyproject.toml`.
   HACS installs from the release tag.

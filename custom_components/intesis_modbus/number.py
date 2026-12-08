@@ -1,8 +1,11 @@
 # Copyright (c) 2026 Timothy (TimoPtr)
-"""Numbers for the settings an Intesis gateway accepts."""
+"""Numbers for the settings of the air conditioner behind an Intesis gateway."""
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Final, override
+from typing import Final, override
+
+from intesis_gw_modbus import IntesisSingleUnitGateway
 
 from homeassistant.components.number import (
     NumberDeviceClass,
@@ -11,109 +14,101 @@ from homeassistant.components.number import (
     NumberMode,
 )
 from homeassistant.const import EntityCategory, UnitOfTemperature, UnitOfTime
-from intesis_gw_modbus import IntesisSingleUnitGateway
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .entity import IntesisEntity, IntesisEntityDescription
-
-if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
-
-    from homeassistant.core import HomeAssistant
-    from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-
-    from .coordinator import IntesisConfigEntry, IntesisCoordinator
+from .coordinator import IntesisConfigEntry, IntesisUnitCoordinator
+from .entity import IntesisEntity
 
 PARALLEL_UPDATES = 1
 
 
 @dataclass(frozen=True, kw_only=True)
-class IntesisNumberDescription(NumberEntityDescription, IntesisEntityDescription):
-    """Describe a number on a single-unit gateway."""
+class IntesisNumberEntityDescription(NumberEntityDescription):
+    """A setting, and where to read and write it on the gateway."""
 
+    report_name: str
     value_fn: Callable[[IntesisSingleUnitGateway], float | None]
     set_fn: Callable[[IntesisSingleUnitGateway, float], Awaitable[None]]
     step_fn: Callable[[IntesisSingleUnitGateway], float] | None = None
 
 
-NUMBERS: Final[tuple[IntesisNumberDescription, ...]] = (
-    IntesisNumberDescription(
+NUMBERS: Final[tuple[IntesisNumberEntityDescription, ...]] = (
+    IntesisNumberEntityDescription(
         key="external_temperature",
         translation_key="external_temperature",
         report_name="limits",
         device_class=NumberDeviceClass.TEMPERATURE,
-        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
-        native_min_value=10,
-        native_max_value=38,
-        mode=NumberMode.BOX,
         entity_category=EntityCategory.CONFIG,
-        value_fn=lambda d: d.external_temperature,
-        set_fn=lambda d, value: d.async_set_external_temperature(value),
-        step_fn=lambda d: d.setpoint_step,
+        mode=NumberMode.BOX,
+        native_max_value=38.0,
+        native_min_value=10.0,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        value_fn=lambda device: device.external_temperature,
+        set_fn=lambda device, value: device.async_set_external_temperature(value),
+        step_fn=lambda device: device.setpoint_step,
     ),
-    IntesisNumberDescription(
+    IntesisNumberEntityDescription(
         key="window_timeout",
-        available_without_unit=True,
         translation_key="window_timeout",
         report_name="control",
-        device_class=NumberDeviceClass.DURATION,
-        native_unit_of_measurement=UnitOfTime.MINUTES,
-        native_min_value=0,
-        native_max_value=30,
-        native_step=1,
-        mode=NumberMode.BOX,
+        # No duration device class: the gateway counts whole minutes, which
+        # another unit cannot show or step through.
         entity_category=EntityCategory.CONFIG,
         entity_registry_enabled_default=False,
-        value_fn=lambda d: d.window_timeout_minutes,
-        set_fn=lambda d, value: d.async_set_window_timeout(int(value)),
+        mode=NumberMode.BOX,
+        native_max_value=30,
+        native_min_value=0,
+        native_step=1,
+        native_unit_of_measurement=UnitOfTime.MINUTES,
+        value_fn=lambda device: device.window_timeout_minutes,
+        set_fn=lambda device, value: device.async_set_window_timeout(round(value)),
     ),
 )
 
 
 async def async_setup_entry(
-    hass: HomeAssistant,  # noqa: ARG001
+    hass: HomeAssistant,
     entry: IntesisConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up the numbers a single-unit gateway offers."""
-    runtime_data = entry.runtime_data
-    device = runtime_data.device
-    if not isinstance(device, IntesisSingleUnitGateway):
-        return
+    """Set up the numbers of the air conditioner behind the gateway."""
     async_add_entities(
-        IntesisNumber(runtime_data.coordinator, device, description)
-        for description in NUMBERS
+        IntesisNumber(entry.runtime_data.unit, description) for description in NUMBERS
     )
 
 
 class IntesisNumber(IntesisEntity, NumberEntity):
-    """A setting on a single-unit gateway."""
+    """A setting of the air conditioner behind an Intesis gateway."""
 
-    entity_description: IntesisNumberDescription
+    entity_description: IntesisNumberEntityDescription
 
     def __init__(
         self,
-        coordinator: IntesisCoordinator,
-        device: IntesisSingleUnitGateway,
-        description: IntesisNumberDescription,
+        coordinator: IntesisUnitCoordinator,
+        description: IntesisNumberEntityDescription,
     ) -> None:
-        """Bind to the gateway the description reads and writes."""
-        super().__init__(coordinator, description)
-        self._device = device
+        """Bind to the device the description reads, through its coordinator."""
+        super().__init__(coordinator, description.key, description.report_name)
+        self.entity_description = description
 
     @property
     @override
     def native_value(self) -> float | None:
-        return self.entity_description.value_fn(self._device)
+        """The value the gateway reported in the most recent poll."""
+        return self.entity_description.value_fn(self.coordinator.device)
 
     @property
     @override
     def native_step(self) -> float | None:
+        """The step the gateway's temperature format allows, or the fixed one."""
         if (step_fn := self.entity_description.step_fn) is not None:
-            return step_fn(self._device)
+            return step_fn(self.coordinator.device)
         return super().native_step
 
     @override
     async def async_set_native_value(self, value: float) -> None:
+        """Write the value to the gateway."""
         await self._async_write(
-            lambda: self.entity_description.set_fn(self._device, value)
+            lambda: self.entity_description.set_fn(self.coordinator.device, value)
         )

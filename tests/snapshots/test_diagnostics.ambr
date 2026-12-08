@@ -1,9 +1,9 @@
 # serializer version: 1
-# name: test_diagnostics_snapshot
+# name: test_diagnostics
   dict({
     'entry': dict({
       'baudrate': 9600,
-      'device': '**REDACTED**',
+      'device': '/dev/ttyUSB0',
       'model': 'INMBSMHI001R000',
       'temperature_format': 'decicelsius',
       'type': 'serial',
@@ -11,7 +11,6 @@
     }),
     'failed': dict({
     }),
-    'family': 'single_unit',
     'options': dict({
       'has_vane': True,
     }),
