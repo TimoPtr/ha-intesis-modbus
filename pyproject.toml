@@ -43,6 +43,7 @@ ignore = [
     "FBT003", # boolean positional values in calls
     "D401", # first line in imperative mood
     "EM101", # string literal in an exception
+    "UP049", # core names private type parameters with a leading underscore
 ]
 
 [tool.ruff.lint.per-file-ignores]
