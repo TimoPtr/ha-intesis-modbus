@@ -7,7 +7,9 @@ library. The integration is part of Home Assistant core. This repository is a
 mirror of the core integration, used to test changes on real gateways before
 they are proposed for core. The code and the tests stay identical to core's,
 apart from the import paths, the copyright header, the manifest fields a
-custom integration needs and the changes under test, which the README lists.
+custom integration needs (`version`, `issue_tracker`, and a `documentation`
+URL that points here), the formatting that follows from the shorter import
+path and the changes under test, which the README lists.
 A change that is not meant for core does not belong here.
 
 The project is independent of HMS Networks and Intesis; keep the README's
