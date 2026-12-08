@@ -20,12 +20,13 @@ jobs:
         with:
           persist-credentials: false
 
+      # hassfest is not run: it rejects a library version other than the one
+      # the released Home Assistant ships, and testing a newer library before
+      # core has it is what this repository is for.
       - name: HACS validation
         uses: hacs/action@1ebf01c408f29afcb6406bd431bc98fd8cbb15aa  # main
         with:
           category: integration
-
-      - uses: home-assistant/actions/hassfest@9e9565e68f5a70d874202871f4c4064d23814235  # master
 
   lint:
     runs-on: ubuntu-latest

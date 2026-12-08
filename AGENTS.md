@@ -75,6 +75,9 @@ deprecated usage.
 - Workflows pin actions by SHA, declare the least permissions and document
   every permission with a comment; `zizmor` must stay clean.
 - Renovate keeps dependencies and actions current (`renovate.json5`).
+- CI runs the HACS validation but not hassfest: hassfest rejects a library
+  version other than the one the released Home Assistant ships, and testing a
+  newer library before core has it is what this repository is for.
 - Releases are GitHub releases tagged `vX.Y.Z` after bumping `version` in
   `custom_components/intesis_modbus/manifest.json` and `pyproject.toml`.
   HACS installs from the release tag.
