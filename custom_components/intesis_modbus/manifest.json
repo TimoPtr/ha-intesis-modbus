@@ -23,7 +23,7 @@
     "intesis_gw_modbus",
     "modbus_connection"
   ],
-  "quality_scale": "bronze",
+  "quality_scale": "platinum",
   "requirements": [
     "intesis-gw-modbus==0.4.0"
   ],
