@@ -5,7 +5,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Final, override
 
-from intesis_gw_modbus import IntesisSingleUnitGateway
+from intesis_gw_modbus import Feature, IntesisSingleUnitGateway
 
 from homeassistant.components.button import (
     ButtonDeviceClass,
@@ -17,7 +17,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import IntesisConfigEntry, IntesisCoordinator, IntesisUnitCoordinator
-from .entity import IntesisEntity
+from .entity import IntesisEntity, supported
 
 PARALLEL_UPDATES = 1
 
@@ -26,12 +26,14 @@ PARALLEL_UPDATES = 1
 class IntesisButtonEntityDescription(ButtonEntityDescription):
     """A command the gateway takes."""
 
+    feature: Feature | None = None
     press_fn: Callable[[IntesisSingleUnitGateway], Awaitable[None]]
 
 
 GATEWAY_BUTTONS: Final[tuple[IntesisButtonEntityDescription, ...]] = (
     IntesisButtonEntityDescription(
         key="restart_gateway",
+        feature=Feature.GATEWAY_RESET,
         device_class=ButtonDeviceClass.RESTART,
         entity_category=EntityCategory.CONFIG,
         entity_registry_enabled_default=False,
@@ -49,6 +51,7 @@ UNIT_BUTTONS: Final[tuple[IntesisButtonEntityDescription, ...]] = (
     ),
     IntesisButtonEntityDescription(
         key="reset_error",
+        feature=Feature.ERROR_RESET,
         translation_key="reset_error",
         entity_category=EntityCategory.DIAGNOSTIC,
         press_fn=lambda device: device.async_reset_error(),
@@ -67,9 +70,12 @@ async def async_setup_entry(
         [
             *(
                 IntesisButton(data.gateway, description)
-                for description in GATEWAY_BUTTONS
+                for description in supported(data.gateway.device, GATEWAY_BUTTONS)
             ),
-            *(IntesisButton(data.unit, description) for description in UNIT_BUTTONS),
+            *(
+                IntesisButton(data.unit, description)
+                for description in supported(data.unit.device, UNIT_BUTTONS)
+            ),
         ]
     )
 
