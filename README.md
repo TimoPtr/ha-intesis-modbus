@@ -14,7 +14,7 @@ Because it has the same domain as the official integration, installing it replac
 
 | Change | Status |
 | --- | --- |
-| Daikin (INMBSDAI001R000) and Hitachi (INMBSHIT001R000) gateways | In preparation, not in this repository yet |
+| Gateways for Daikin (INMBSDAI001R000), Hisense (INMBSHIS001R000), Hitachi (INMBSHIT001R000), LG (INMBSLGE001R000), Mitsubishi Electric (INMBSMIT001I000), Panasonic (INMBSPAN001R000), Samsung (INMBSSAM001R000) and Toshiba (INMBSTOS001R000) | In this repository. Merged into Home Assistant core, not released yet. Not tested on real hardware so far |
 
 Everything else is identical to the integration in Home Assistant core. Setup, the list of entities, troubleshooting and known limitations are described in the [official documentation](https://www.home-assistant.io/integrations/intesis_modbus).
 
